@@ -1,7 +1,10 @@
 
-import os
-import requests
+from pathlib import Path
+
+import joblib
+import pandas as pd
 import streamlit as st
+
 
 # ==================================================
 # 1. KONFIGURASI
@@ -14,7 +17,21 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-API_URL = os.getenv("API_URL", "http://localhost:8002")
+MODEL_PATH = (
+    Path(__file__).resolve().parent.parent
+    / "api"
+    / "model.joblib"
+)
+
+
+@st.cache_resource
+def load_model():
+    """Memuat model Random Forest satu kali."""
+    if not MODEL_PATH.exists():
+        raise FileNotFoundError(
+            f"File model tidak ditemukan: {MODEL_PATH}"
+        )
+    return joblib.load(MODEL_PATH)
 
 
 # ==================================================
@@ -473,7 +490,7 @@ with st.form("employee_form"):
 
 
 # ==================================================
-# 6. PROSES PREDIKSI
+# 6. PROSES PREDIKSI LANGSUNG
 # ==================================================
 
 if submitted:
@@ -498,32 +515,39 @@ if submitted:
 
     try:
 
-        with st.spinner("Sedang memproses informasi karyawan..."):
+        with st.spinner("Sedang menganalisis informasi karyawan..."):
 
-            response = requests.post(
-                f"{API_URL}/predict",
-                json=employee_data,
-                timeout=30
-            )
+            model = load_model()
 
-            response.raise_for_status()
-            result = response.json()
+            input_data = pd.DataFrame([employee_data])
+
+            prediction = model.predict(input_data)[0]
+
+            probabilities = model.predict_proba(input_data)[0]
+
+            yes_index = list(model.classes_).index("Yes")
+            probability_yes = float(probabilities[yes_index]) * 100
+            probability_no = float(probabilities[
+                list(model.classes_).index("No")
+            ]) * 100
+
+            if prediction == "Yes":
+                result_text = "Berpotensi Keluar"
+                status_class = "status-yes"
+            else:
+                result_text = "Tidak Berpotensi Keluar"
+                status_class = "status-no"
 
         st.markdown(
             '<div class="result-heading">Hasil Analisis</div>',
             unsafe_allow_html=True
         )
 
-        if result["prediction"] == "Yes":
-            status_class = "status-yes"
-        else:
-            status_class = "status-no"
-
         st.markdown(f"""
         <div class="result-panel">
             <div class="result-status {status_class}">
                 <div class="status-label">HASIL PREDIKSI</div>
-                <div class="status-value">{result["result"]}</div>
+                <div class="status-value">{result_text}</div>
             </div>
         </div>
         """, unsafe_allow_html=True)
@@ -537,7 +561,7 @@ if submitted:
                     PROBABILITAS BERPOTENSI KELUAR
                 </div>
                 <div class="prob-value">
-                    {result["probability_yes"]}%
+                    {probability_yes:.2f}%
                 </div>
             </div>
             """, unsafe_allow_html=True)
@@ -549,12 +573,12 @@ if submitted:
                     PROBABILITAS TIDAK BERPOTENSI KELUAR
                 </div>
                 <div class="prob-value">
-                    {result["probability_no"]}%
+                    {probability_no:.2f}%
                 </div>
             </div>
             """, unsafe_allow_html=True)
 
-        st.markdown(f"""
+        st.markdown("""
         <div class="result-note">
             <b>Catatan:</b> Hasil ini merupakan estimasi berdasarkan
             karakteristik karyawan yang dimasukkan. Hasil prediksi
@@ -562,13 +586,11 @@ if submitted:
         </div>
         """, unsafe_allow_html=True)
 
-    except requests.exceptions.RequestException as e:
+    except FileNotFoundError as e:
+        st.error(f"File model tidak ditemukan: {e}")
 
-        st.error(f"Gagal menghubungi layanan prediksi: {e}")
-
-    except (KeyError, ValueError, TypeError):
-
-        st.error("Respons layanan prediksi tidak sesuai format.")
+    except Exception as e:
+        st.error(f"Terjadi kesalahan saat melakukan prediksi: {e}")
 
 
 # ==================================================
